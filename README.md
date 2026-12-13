@@ -30,7 +30,12 @@ The strap allows 3 Bluetooth connections at the same time: for example, your wat
 
 ## Zones
 
-Open **Settings** (or press `S`). Enter your max heart rate and the bpm where each zone starts. To match your watch, copy the values from your Suunto heart rate zones. **Fill from max HR** sets zones at 50/60/70/80/90% of max. Settings are saved in the browser.
+Open **Settings** (or press `S`). Enter your max heart rate, choose 3 or 5 zones, and enter the bpm where each zone starts. Settings are saved in the browser.
+
+- **5 zones** is what Suunto, Garmin, Polar and Apple Watch use. To match your watch, copy the values from your Suunto heart rate zones. **Fill from max HR** starts them at 50/60/70/80/90% of max.
+- **3 zones** is for polarised training: easy (below your first threshold), threshold (between the two thresholds) and hard (above the second). **Fill from max HR** starts them at 50/82/88% of max, which is only a rough guide. Use your thresholds from a lab or field test if you have them.
+
+Each choice keeps its own zone starts, so you can switch between them without retyping. When the zones change, the zone times on screen are counted again from the stored readings.
 
 ## Your data is kept in the browser
 

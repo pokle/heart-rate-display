@@ -151,7 +151,7 @@ body.stale .bpm { opacity: 0.3; }
 .bottom > * { min-height: 0; }
 #chart { width: 100%; height: 100%; display: block; background: rgba(0, 0, 0, 0.28); border-radius: 1vh; }
 .stats { display: flex; flex-direction: column; gap: 1.4vh; }
-.zone-times { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.6vw; flex: 1; }
+.zone-times { display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); gap: 0.6vw; flex: 1; }
 .zt, .summary div {
   background: rgba(0, 0, 0, 0.28);
   border-radius: 0.9vh;

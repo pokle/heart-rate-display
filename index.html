@@ -71,9 +71,15 @@
       </label>
       <fieldset>
         <legend>Zone starts (bpm)</legend>
+        <label class="row">Number of zones
+          <select name="zoneCount">
+            <option value="5">5 zones</option>
+            <option value="3">3 zones</option>
+          </select>
+        </label>
         <div class="zone-inputs" id="zone-inputs"></div>
-        <button type="button" id="fill-pct">Fill from max HR (50 / 60 / 70 / 80 / 90%)</button>
-        <p class="hint">To match your watch, copy the bpm values from your Suunto heart rate zones.</p>
+        <button type="button" id="fill-pct">Fill from max HR</button>
+        <p class="hint" id="zone-hint"></p>
       </fieldset>
       <fieldset>
         <legend>Pace and cadence</legend>

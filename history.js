@@ -219,15 +219,15 @@ const HistoryDialog = (() => {
 
     const axisH = 20;
     const plotH = ht - axisH;
-    const yMin = Math.max(30, settings.zones[0] - 15);
+    const yMin = Math.max(30, zoneStarts()[0] - 15);
     const yMax = settings.maxHr + 5;
     const y = (b) => plotH - ((Math.min(Math.max(b, yMin), yMax) - yMin) / (yMax - yMin)) * plotH;
     const x = (t) => ((t - view.t0) / (view.t1 - view.t0)) * w;
 
-    for (let z = 1; z <= 5; z++) {
+    for (let z = 1; z <= zoneCount(); z++) {
       const [lo, hi] = zoneRange(z);
-      const top = y(z === 5 ? yMax : hi);
-      ctx.fillStyle = `${ZONES[z].color}40`;
+      const top = y(z === zoneCount() ? yMax : hi);
+      ctx.fillStyle = `${zoneInfo(z).color}40`;
       ctx.fillRect(0, top, w, y(lo) - top);
     }
 

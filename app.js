@@ -8,20 +8,33 @@ const RECORDING_KEY = 'hrd.recording.v2';
 const SESSION_KEY = 'hrd.sessionStart';
 const SESSION_GAP_MS = 30 * 60 * 1000;  // a break this long starts a new session
 const RESTORE_MAX_MS = 12 * 60 * 60 * 1000;
-const DEFAULT_PCTS = [50, 60, 70, 80, 90];
+// % of max heart rate where each zone starts, when filled from max. For 3
+// zones these are rough stand-ins for the two thresholds (about 82% and 88%
+// of max); a threshold test gives better values.
+const DEFAULT_PCTS = { 5: [50, 60, 70, 80, 90], 3: [50, 82, 88] };
 const STALE_MS = 5000;          // reading older than this is shown dimmed
 const MAX_GAP_MS = 5000;        // longest gap counted as zone time / drawn as a line
 const HISTORY_KEEP_MS = 60 * 60 * 1000;
 const RMSSD_WINDOW_MS = 60 * 1000;      // HRV (RMSSD) over the last minute
 const ALPHA1_WINDOW_MS = 2 * 60 * 1000; // DFA alpha1 over the last 2 minutes
 
-const ZONES = [
+// Five zones, as Suunto, Garmin, Polar and Apple Watch use.
+const ZONES5 = [
   { label: 'Below Z1', name: 'Warm-up', color: '#334155' },
   { label: 'Zone 1', name: 'Very easy', color: '#64748b' },
   { label: 'Zone 2', name: 'Easy', color: '#2563eb' },
   { label: 'Zone 3', name: 'Moderate', color: '#16a34a' },
   { label: 'Zone 4', name: 'Hard', color: '#ea580c' },
   { label: 'Zone 5', name: 'Maximal', color: '#dc2626' },
+];
+
+// Three zones, as in polarised training: below the first threshold, between
+// the two thresholds, and above the second.
+const ZONES3 = [
+  ZONES5[0],
+  { label: 'Zone 1', name: 'Easy', color: '#16a34a' },
+  { label: 'Zone 2', name: 'Threshold', color: '#ea580c' },
+  { label: 'Zone 3', name: 'Hard', color: '#dc2626' },
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -74,6 +87,7 @@ const el = {
   form: $('settings-form'),
   zoneInputs: $('zone-inputs'),
   fillPct: $('fill-pct'),
+  zoneHint: $('zone-hint'),
   formError: $('form-error'),
   cancel: $('settings-cancel'),
   reset: $('btn-reset'),
@@ -81,22 +95,30 @@ const el = {
 
 // ---------- Settings ----------
 
-function defaultZones(maxHr) {
-  return DEFAULT_PCTS.map((p) => Math.round((maxHr * p) / 100));
+function defaultZones(maxHr, count = 5) {
+  return DEFAULT_PCTS[count].map((p) => Math.round((maxHr * p) / 100));
 }
+
+// The zones in use: 5 or 3. Both sets of starts are kept, so switching
+// between them loses neither.
+const zoneCount = (s = settings) => s.zoneCount;
+const zoneStarts = (s = settings) => (s.zoneCount === 3 ? s.threeZones : s.zones);
+const zoneNames = (count = settings.zoneCount) => (count === 3 ? ZONES3 : ZONES5);
+const zoneInfo = (z) => zoneNames()[z];
 
 function settingsError(s) {
   if (!s || !Number.isInteger(s.maxHr) || s.maxHr < 100 || s.maxHr > 240) {
     return 'Max heart rate must be a whole number from 100 to 240.';
   }
-  if (!Array.isArray(s.zones) || s.zones.length !== 5 || !s.zones.every(Number.isInteger)) {
-    return 'Each zone start must be a whole number.';
+  if (s.zoneCount !== 3 && s.zoneCount !== 5) return 'Choose 3 or 5 zones.';
+  const ok = (z, n) => Array.isArray(z) && z.length === n && z.every(Number.isInteger);
+  if (!ok(s.zones, 5) || !ok(s.threeZones, 3)) return 'Each zone start must be a whole number.';
+  const z = zoneStarts(s);
+  if (z[0] < 40) return 'Zone 1 must start at 40 bpm or above.';
+  for (let i = 1; i < z.length; i++) {
+    if (z[i] <= z[i - 1]) return `Zone ${i + 1} must start above zone ${i}.`;
   }
-  if (s.zones[0] < 40) return 'Zone 1 must start at 40 bpm or above.';
-  for (let i = 1; i < 5; i++) {
-    if (s.zones[i] <= s.zones[i - 1]) return `Zone ${i + 1} must start above zone ${i}.`;
-  }
-  if (s.zones[4] >= s.maxHr) return 'Zone 5 must start below your max heart rate.';
+  if (z[z.length - 1] >= s.maxHr) return `Zone ${z.length} must start below your max heart rate.`;
   if (![5, 10, 20, 30, 60].includes(s.chartMinutes)) return 'Choose a graph length.';
   if (typeof s.paceFactor !== 'number' || !(s.paceFactor >= 0.5 && s.paceFactor <= 1.5)) {
     return 'Pace correction must be between 0.5 and 1.5.';
@@ -106,13 +128,18 @@ function settingsError(s) {
 }
 
 function defaultSettings() {
-  return { maxHr: 185, zones: defaultZones(185), chartMinutes: 10, paceFactor: 1, cadenceDouble: true };
+  return {
+    maxHr: 185, zoneCount: 5, zones: defaultZones(185), threeZones: defaultZones(185, 3),
+    chartMinutes: 10, paceFactor: 1, cadenceDouble: true,
+  };
 }
 
 function loadSettings() {
   try {
     // Fill in settings added after the saved copy was made.
-    const s = { ...defaultSettings(), ...JSON.parse(localStorage.getItem(SETTINGS_KEY)) };
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+    const s = { ...defaultSettings(), ...saved };
+    if (saved && !saved.threeZones) s.threeZones = defaultZones(s.maxHr, 3);
     if (!settingsError(s)) return s;
   } catch { /* fall through to defaults */ }
   return defaultSettings();
@@ -122,14 +149,15 @@ let settings = loadSettings();
 
 function zoneFor(bpm) {
   let zone = 0;
-  settings.zones.forEach((lo, i) => { if (bpm >= lo) zone = i + 1; });
+  zoneStarts().forEach((lo, i) => { if (bpm >= lo) zone = i + 1; });
   return zone;
 }
 
-// [low, high) bpm range of zone 1..5
+// [low, high) bpm range of zone 1..zoneCount. The top zone ends at max.
 function zoneRange(z) {
-  const lo = settings.zones[z - 1];
-  const hi = z < 5 ? settings.zones[z] : Math.max(settings.maxHr, lo + 1);
+  const starts = zoneStarts();
+  const lo = starts[z - 1];
+  const hi = z < starts.length ? starts[z] : Math.max(settings.maxHr, lo + 1);
   return [lo, hi];
 }
 
@@ -301,7 +329,7 @@ function ingestRsc(r) {
 // Rebuild the session, graph and last reading from storage after a reload.
 async function restore() {
   const now = Date.now();
-  const store = rec ? rec.source : 'samples';
+  const store = rec ? rec.source : demoTimer ? 'demo' : 'samples';
   const from = Math.min(Math.max(sessionStartAt, now - RESTORE_MAX_MS), now - HISTORY_KEEP_MS);
   let samples = [];
   let paces = [];
@@ -339,15 +367,15 @@ let zoneTimeCells = [];
 function buildZoneBar() {
   el.zonebar.replaceChildren();
   segments = [];
-  for (let z = 1; z <= 5; z++) {
+  for (let z = 1; z <= zoneCount(); z++) {
     const [lo, hi] = zoneRange(z);
     const seg = document.createElement('div');
     seg.className = 'seg';
-    seg.style.setProperty('--c', ZONES[z].color);
+    seg.style.setProperty('--c', zoneInfo(z).color);
     const name = document.createElement('span');
     name.textContent = `Z${z}`;
     const range = document.createElement('span');
-    range.textContent = z < 5 ? `${lo}–${hi - 1}` : `${lo}+`;
+    range.textContent = z < zoneCount() ? `${lo}–${hi - 1}` : `${lo}+`;
     seg.append(name, range);
     el.zonebar.append(seg);
     segments.push(seg);
@@ -361,10 +389,11 @@ function buildZoneBar() {
 function buildZoneTimes() {
   el.zoneTimes.replaceChildren();
   zoneTimeCells = [];
-  for (let z = 1; z <= 5; z++) {
+  el.zoneTimes.style.setProperty('--n', zoneCount());
+  for (let z = 1; z <= zoneCount(); z++) {
     const cell = document.createElement('div');
     cell.className = 'zt';
-    cell.style.setProperty('--c', ZONES[z].color);
+    cell.style.setProperty('--c', zoneInfo(z).color);
     const label = document.createElement('span');
     label.textContent = `Z${z}`;
     const value = document.createElement('b');
@@ -379,7 +408,7 @@ function markerPosition(bpm, z) {
   if (z === 0) return 0;
   const [lo, hi] = zoneRange(z);
   const frac = Math.min(Math.max((bpm - lo) / (hi - lo), 0), 1);
-  return ((z - 1 + frac) / 5) * 100;
+  return ((z - 1 + frac) / zoneCount()) * 100;
 }
 
 function render() {
@@ -389,7 +418,7 @@ function render() {
 
   if (last) {
     const z = zoneFor(last.bpm);
-    const zone = ZONES[z];
+    const zone = zoneInfo(z);
     document.documentElement.style.setProperty('--zone', zone.color);
     el.bpm.textContent = last.bpm;
     el.zoneLabel.textContent = zone.label;
@@ -416,7 +445,7 @@ function render() {
   el.warn.textContent = warning;
   el.warn.hidden = !warning;
 
-  session.zoneMs.slice(1).forEach((ms, i) => { zoneTimeCells[i].textContent = formatDuration(ms); });
+  zoneTimeCells.forEach((cell, i) => { cell.textContent = formatDuration(session.zoneMs[i + 1]); });
   el.avg.textContent = session.count ? Math.round(session.sum / session.count) : '--';
   const hasPace = lastRsc !== null || session.rawDist > 0;
   el.run.hidden = !hasPace;
@@ -453,16 +482,16 @@ function drawChart() {
   const now = Date.now();
   const span = settings.chartMinutes * 60000;
   const t0 = now - span;
-  const yMin = Math.max(30, settings.zones[0] - 15);
+  const yMin = Math.max(30, zoneStarts()[0] - 15);
   const yMax = settings.maxHr + 5;
   const y = (b) => h - ((Math.min(Math.max(b, yMin), yMax) - yMin) / (yMax - yMin)) * h;
   const x = (t) => ((t - t0) / span) * w;
 
   // Zone bands
-  for (let z = 1; z <= 5; z++) {
+  for (let z = 1; z <= zoneCount(); z++) {
     const [lo, hi] = zoneRange(z);
-    const top = y(z === 5 ? yMax : hi);
-    ctx.fillStyle = `${ZONES[z].color}55`;
+    const top = y(z === zoneCount() ? yMax : hi);
+    ctx.fillStyle = `${zoneInfo(z).color}55`;
     ctx.fillRect(0, top, w, y(lo) - top);
   }
 
@@ -904,6 +933,20 @@ el.finishDialog.addEventListener('close', () => {
 let demoTimer = null;
 const demoBeat = { acc: 0, noise: 0 };
 
+// Count the session again from storage, as after a reload. Used when the
+// zones change, so the zone times follow them.
+function rebuildFromStore() {
+  session = newSession();
+  recent = [];
+  lastRsc = null;
+  recentRsc = [];
+  recentRr = [];
+  hasRr = false;
+  last = null;
+  lastSeen = null;
+  return restore();
+}
+
 function clearDisplay() {
   recent = [];
   lastRsc = null;
@@ -922,7 +965,7 @@ function startDemo() {
   const t0 = Date.now();
   demoTimer = setInterval(() => {
     const t = (Date.now() - t0) / 1000;
-    const lo = settings.zones[0] - 10;
+    const lo = zoneStarts()[0] - 10;
     const span = settings.maxHr - lo;
     const trend = lo + span * (0.5 + 0.45 * Math.sin(t / 45));
     const bpm = trend + Math.sin(t / 2) * 2 + (Math.random() - 0.5) * 2;
@@ -1001,18 +1044,36 @@ function wake() {
 
 // ---------- Settings dialog ----------
 
-function buildZoneInputs() {
-  for (let z = 1; z <= 5; z++) {
+// The dialog keeps both sets of zone starts while it is open, so switching
+// between 3 and 5 zones keeps what was typed in each.
+let draftZones = { 5: [], 3: [] };
+
+function buildZoneInputs(count) {
+  el.zoneInputs.replaceChildren();
+  for (let z = 1; z <= count; z++) {
     const label = document.createElement('label');
     const swatch = document.createElement('i');
-    swatch.style.setProperty('--c', ZONES[z].color);
+    swatch.style.setProperty('--c', zoneNames(count)[z].color);
     const input = document.createElement('input');
     input.type = 'number';
     input.name = `z${z}`;
     input.inputMode = 'numeric';
-    label.append(swatch, `Zone ${z} · ${ZONES[z].name}`, input);
+    input.value = draftZones[count][z - 1] ?? '';
+    label.append(swatch, `Zone ${z} · ${zoneNames(count)[z].name}`, input);
     el.zoneInputs.append(label);
   }
+  el.fillPct.textContent = `Fill from max HR (${DEFAULT_PCTS[count].join(' / ')}%)`;
+  el.zoneHint.textContent = count === 3
+    ? 'Three zones are for polarised training: easy (below your first threshold), threshold (between the two) and hard (above your second threshold). Filling from max heart rate is only a rough guide: use your thresholds from a lab or field test if you have them.'
+    : 'Five zones are what Suunto, Garmin, Polar and Apple Watch use. To match your watch, copy the bpm values from your Suunto heart rate zones.';
+}
+
+const dialogZoneCount = () => Number(field('zoneCount').value);
+
+// Read the zone fields on screen into the draft, as numbers (or NaN).
+function keepZoneInputs(count) {
+  draftZones[count] = Array.from({ length: count }, (_, i) => field(`z${i + 1}`).value)
+    .map((v) => (v === '' ? NaN : Number(v)));
 }
 
 function field(name) {
@@ -1021,7 +1082,9 @@ function field(name) {
 
 function openSettings() {
   field('maxHr').value = settings.maxHr;
-  settings.zones.forEach((v, i) => { field(`z${i + 1}`).value = v; });
+  draftZones = { 5: [...settings.zones], 3: [...settings.threeZones] };
+  field('zoneCount').value = String(settings.zoneCount);
+  buildZoneInputs(settings.zoneCount);
   field('chartMinutes').value = String(settings.chartMinutes);
   field('paceFactor').value = String(settings.paceFactor);
   field('cadenceDouble').checked = settings.cadenceDouble;
@@ -1037,14 +1100,26 @@ el.fillPct.addEventListener('click', () => {
     return;
   }
   el.formError.textContent = '';
-  defaultZones(max).forEach((v, i) => { field(`z${i + 1}`).value = v; });
+  defaultZones(max, dialogZoneCount()).forEach((v, i) => { field(`z${i + 1}`).value = v; });
+});
+
+el.form.elements.namedItem('zoneCount').addEventListener('change', () => {
+  const now = dialogZoneCount();
+  keepZoneInputs(now === 3 ? 5 : 3);
+  buildZoneInputs(now);
 });
 
 el.form.addEventListener('submit', (e) => {
   e.preventDefault();
+  const count = dialogZoneCount();
+  keepZoneInputs(count);
+  const keep = (draft, saved) => (draft.every(Number.isInteger) ? draft : saved);
   const next = {
     maxHr: Number(field('maxHr').value),
-    zones: [1, 2, 3, 4, 5].map((z) => Number(field(`z${z}`).value)),
+    zoneCount: count,
+    // The zones not in use keep their saved values if their fields don't parse.
+    zones: count === 5 ? draftZones[5] : keep(draftZones[5], settings.zones),
+    threeZones: count === 3 ? draftZones[3] : keep(draftZones[3], settings.threeZones),
     chartMinutes: Number(field('chartMinutes').value),
     paceFactor: Number(field('paceFactor').value),
     cadenceDouble: field('cadenceDouble').checked,
@@ -1054,9 +1129,12 @@ el.form.addEventListener('submit', (e) => {
     el.formError.textContent = err;
     return;
   }
+  const zonesChanged = String(zoneStarts(next)) !== String(zoneStarts());
   settings = next;
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   buildZoneBar();
+  buildZoneTimes();
+  if (zonesChanged) rebuildFromStore();
   render();
   drawChart();
   el.dialog.close();
@@ -1130,7 +1208,6 @@ window.addEventListener('resize', drawChart);
 
 buildZoneBar();
 buildZoneTimes();
-buildZoneInputs();
 setStatus(bluetoothProblem() ? 'error' : 'idle', bluetoothProblem() ? 'Bluetooth unavailable' : 'Not connected');
 render();
 drawChart();
