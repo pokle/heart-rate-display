@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Heart Rate</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="app">
+    <header class="top">
+      <button type="button" class="status" id="btn-strap" title="Strap check (I)">
+        <span class="dot" id="status-dot"></span>
+        <span id="status-text">Not connected</span>
+      </button>
+      <div class="clock">
+        <span class="rec-badge" id="rec-badge" hidden></span>
+        <span id="elapsed">0:00</span>
+      </div>
+      <nav class="actions">
+        <button type="button" id="btn-record" class="rec">Record</button>
+        <button type="button" id="btn-finish" hidden>Finish</button>
+        <button type="button" id="btn-connect">Connect</button>
+        <button type="button" id="btn-history">History</button>
+        <button type="button" id="btn-demo">Demo</button>
+        <button type="button" id="btn-settings">Settings</button>
+        <button type="button" id="btn-fullscreen">Full screen</button>
+      </nav>
+    </header>
+
+    <section class="hero">
+      <div class="bpm" id="bpm">--</div>
+      <div class="side">
+        <div class="unit">bpm</div>
+        <div class="zone-label" id="zone-label">--</div>
+        <div class="zone-name" id="zone-name"></div>
+        <div class="pct" id="pct"></div>
+        <div class="run" id="run" hidden>
+          <span><b id="run-pace">--</b> /km</span>
+          <span><b id="run-cadence">--</b> spm</span>
+        </div>
+        <div class="warn" id="warn" hidden></div>
+      </div>
+    </section>
+
+    <section class="zonebar" id="zonebar"></section>
+
+    <footer class="bottom">
+      <canvas id="chart"></canvas>
+      <div class="stats">
+        <div class="zone-times" id="zone-times"></div>
+        <div class="summary">
+          <div><span>Avg</span><b id="avg">--</b></div>
+          <div><span>Max</span><b id="max">--</b></div>
+          <div><span>km</span><b id="dist">--</b></div>
+        </div>
+      </div>
+    </footer>
+  </main>
+
+  <dialog id="settings">
+    <form id="settings-form" novalidate>
+      <h2>Settings</h2>
+      <label class="row">Max heart rate
+        <span><input name="maxHr" type="number" inputmode="numeric" min="100" max="240"> bpm</span>
+      </label>
+      <fieldset>
+        <legend>Zone starts (bpm)</legend>
+        <div class="zone-inputs" id="zone-inputs"></div>
+        <button type="button" id="fill-pct">Fill from max HR (50 / 60 / 70 / 80 / 90%)</button>
+        <p class="hint">To match your watch, copy the bpm values from your Suunto heart rate zones.</p>
+      </fieldset>
+      <fieldset>
+        <legend>Pace and cadence</legend>
+        <label class="row">Pace correction
+          <span><input name="paceFactor" type="number" step="0.001" min="0.5" max="1.5"> ×</span>
+        </label>
+        <div class="row">
+          <span>Treadmill speed now</span>
+          <span><input id="treadmill-speed" type="number" step="0.1" min="2" max="30"> km/h
+            <button type="button" id="calibrate">Calibrate</button></span>
+        </div>
+        <label class="check"><input name="cadenceDouble" type="checkbox"> Strap sends cadence for one foot (show it doubled)</label>
+        <p class="hint">Pace from the strap is an estimate. To correct it, run steadily for 30 seconds, enter the treadmill's speed and press Calibrate, then Save. The correction also applies to earlier readings and saved files.</p>
+      </fieldset>
+      <label class="row">Graph length
+        <select name="chartMinutes">
+          <option value="5">5 min</option>
+          <option value="10">10 min</option>
+          <option value="20">20 min</option>
+          <option value="30">30 min</option>
+          <option value="60">60 min</option>
+        </select>
+      </label>
+      <p class="hint">Keys: Space record / pause · E finish · H history · I strap check · F full screen · C connect · S settings · D demo · R reset session</p>
+      <p class="error" id="form-error"></p>
+      <div class="buttons">
+        <button type="button" id="btn-reset">Reset session</button>
+        <span class="spacer"></span>
+        <button type="button" id="settings-cancel">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="finish">
+    <h2 id="finish-title">Activity finished</h2>
+    <p class="finish-summary" id="finish-summary"></p>
+    <div class="buttons">
+      <button type="button" class="primary" id="save-fit">Save FIT file</button>
+      <button type="button" id="save-tcx">Save TCX file</button>
+    </div>
+    <p class="hint">FIT works with the Suunto app, Garmin Connect, Strava and most training apps. TCX is a simpler XML format for other tools. The heart rate stays in History either way, so you can also save it later.</p>
+    <p class="saved" id="finish-saved"></p>
+    <p class="error" id="finish-error"></p>
+    <div class="buttons">
+      <span class="spacer"></span>
+      <button type="button" id="finish-resume">Resume recording</button>
+      <button type="button" id="finish-done">Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="strap">
+    <h2>Strap check</h2>
+    <div id="strap-body"></div>
+    <div class="buttons">
+      <span class="spacer"></span>
+      <button type="button" id="strap-close">Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="history" class="wide">
+    <div class="history-head">
+      <h2>History</h2>
+      <span class="hint" id="storage-info"></span>
+    </div>
+    <div class="day-nav">
+      <button type="button" id="day-prev" aria-label="Previous day">◀</button>
+      <input type="date" id="day">
+      <button type="button" id="day-next" aria-label="Next day">▶</button>
+      <button type="button" id="day-today">Today</button>
+    </div>
+    <div class="blocks" id="blocks"></div>
+    <canvas id="history-chart"></canvas>
+    <p class="hint">Pick an activity above, drag across the graph, or type the times to choose what to save.</p>
+    <div class="range-row">
+      <label>From <input type="datetime-local" step="1" id="range-start"></label>
+      <label>To <input type="datetime-local" step="1" id="range-end"></label>
+    </div>
+    <p class="finish-summary" id="range-summary"></p>
+    <p class="saved" id="range-saved"></p>
+    <p class="error" id="range-error"></p>
+    <div class="buttons">
+      <button type="button" class="primary" id="range-fit">Save FIT file</button>
+      <button type="button" id="range-tcx">Save TCX file</button>
+      <span class="spacer"></span>
+      <button type="button" id="history-close">Close</button>
+    </div>
+  </dialog>
+
+  <script src="storage.js"></script>
+  <script src="export.js"></script>
+  <script src="app.js"></script>
+  <script src="history.js"></script>
+  <script src="strap.js"></script>
+</body>
+</html>
