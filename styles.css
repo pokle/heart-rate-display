@@ -103,6 +103,10 @@ body.stale .bpm { opacity: 0.3; }
 .run { display: flex; gap: 1.2em; font-size: 4vh; font-variant-numeric: tabular-nums; }
 .run span { opacity: 0.75; }
 .run b { opacity: 1; font-weight: 700; color: #fff; }
+.hrv { display: flex; gap: 1.2em; font-size: 3vh; font-variant-numeric: tabular-nums; opacity: 0.85; margin-top: 0.4em; }
+.hrv span { opacity: 0.75; }
+.hrv b { font-weight: 700; color: #fff; }
+.hrv .hrv-note { opacity: 0.6; }
 .warn {
   font-size: 2.8vh;
   background: rgba(0, 0, 0, 0.4);

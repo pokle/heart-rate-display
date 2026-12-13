@@ -12,6 +12,8 @@ const DEFAULT_PCTS = [50, 60, 70, 80, 90];
 const STALE_MS = 5000;          // reading older than this is shown dimmed
 const MAX_GAP_MS = 5000;        // longest gap counted as zone time / drawn as a line
 const HISTORY_KEEP_MS = 60 * 60 * 1000;
+const RMSSD_WINDOW_MS = 60 * 1000;      // HRV (RMSSD) over the last minute
+const ALPHA1_WINDOW_MS = 2 * 60 * 1000; // DFA alpha1 over the last 2 minutes
 
 const ZONES = [
   { label: 'Below Z1', name: 'Warm-up', color: '#334155' },
@@ -44,6 +46,14 @@ const el = {
   runPace: $('run-pace'),
   runCadence: $('run-cadence'),
   dist: $('dist'),
+  hrv: $('hrv'),
+  hrvRmssd: $('hrv-rmssd'),
+  hrvAlpha: $('hrv-alpha'),
+  hrvNote: $('hrv-note'),
+  finishCal: $('finish-cal'),
+  treadmillKm: $('treadmill-km'),
+  finishCalibrate: $('finish-calibrate'),
+  finishCalDone: $('finish-cal-done'),
   calibrate: $('calibrate'),
   treadmillSpeed: $('treadmill-speed'),
   connect: $('btn-connect'),
@@ -165,6 +175,8 @@ let contactLost = false;
 let storageError = null;
 let lastRsc = null;       // newest pace reading as sent: { t, speed, cadence }
 let recentRsc = [];       // the last minute of pace readings, for calibration
+let recentRr = [];        // recent beat-to-beat intervals: { t, rr } in ms
+let hasRr = false;        // the strap sends beat-to-beat intervals
 
 function startNewSession(at = Date.now()) {
   session = newSession();
@@ -216,7 +228,38 @@ function apply(sample) {
 
   recent.push({ t, bpm });
   while (recent.length && t - recent[0].t > HISTORY_KEEP_MS) recent.shift();
+  addBeats(sample);
   last = { bpm, t };
+}
+
+// Keep the last few minutes of RR intervals for HRV. A gap in the readings
+// (strap off, reconnect) starts again, so missing beats don't count as
+// variability.
+function addBeats(sample) {
+  const prevT = last ? last.t : null;
+  if (sample.contact === false || (prevT !== null && sample.t - prevT > MAX_GAP_MS)) recentRr = [];
+  if (!sample.rr || !sample.rr.length || sample.contact === false) return;
+  hasRr = true;
+  for (const rr of sample.rr) recentRr.push({ t: sample.t, rr });
+  while (recentRr.length && sample.t - recentRr[0].t > ALPHA1_WINDOW_MS) recentRr.shift();
+}
+
+// RMSSD over the last minute and DFA alpha1 over the last 2 minutes.
+function currentHrv(now) {
+  if (!last || now - last.t > STALE_MS || !recentRr.length) return { rmssd: null, alpha1: null };
+  const minute = recentRr.filter((b) => now - b.t <= RMSSD_WINDOW_MS).map((b) => b.rr);
+  const all = recentRr.filter((b) => now - b.t <= ALPHA1_WINDOW_MS).map((b) => b.rr);
+  const span = now - recentRr[0].t;
+  return {
+    rmssd: span >= 30000 ? Hrv.rmssd(minute, 30) : null,
+    alpha1: span >= ALPHA1_WINDOW_MS - 5000 ? Hrv.dfaAlpha1(all, 100) : null,
+  };
+}
+
+function alpha1Note(a) {
+  if (a >= 0.75) return 'aerobic';
+  if (a >= 0.5) return 'between thresholds';
+  return 'above threshold';
 }
 
 function storeName() {
@@ -383,6 +426,11 @@ function render() {
     el.runCadence.textContent = fresh ? stepsPerMin(lastRsc.cadence) : '--';
   }
   el.dist.textContent = hasPace ? (calSpeed(session.rawDist) / 1000).toFixed(2) : '--';
+  const hrv = currentHrv(now);
+  el.hrv.hidden = !hasRr;
+  el.hrvRmssd.textContent = hrv.rmssd ? Math.round(hrv.rmssd.value) : '--';
+  el.hrvAlpha.textContent = hrv.alpha1 ? hrv.alpha1.value.toFixed(2) : '--';
+  el.hrvNote.textContent = hrv.alpha1 ? alpha1Note(hrv.alpha1.value) : (hrv.rmssd ? '' : 'measuring…');
   el.max.textContent = session.count ? session.max : '--';
   if (rec) el.elapsed.textContent = formatDuration(recordedMs(now));
   else el.elapsed.textContent = session.start ? formatDuration(now - session.start) : '0:00';
@@ -508,9 +556,20 @@ async function readBattery(server) {
   }
 }
 
+let attaching = false;
+
 async function attach() {
   clearTimeout(reconnectTimer);
-  if (!device || userDisconnect) return;
+  if (!device || userDisconnect || attaching) return;
+  attaching = true;
+  try {
+    await attachOnce();
+  } finally {
+    attaching = false;
+  }
+}
+
+async function attachOnce() {
   const target = device;
   setStatus(statusState === 'reconnecting' ? 'reconnecting' : 'connecting', `Connecting to ${deviceName()}…`);
   try {
@@ -591,15 +650,31 @@ function onConnectClick() {
   else connect();
 }
 
-// Chrome can reopen a previously chosen device without the chooser when
-// navigator.bluetooth.getDevices() is available.
+// Chrome can reopen a previously chosen strap without the chooser when
+// navigator.bluetooth.getDevices() is available. In Chrome that needs
+// chrome://flags/#enable-web-bluetooth-new-permissions-backend.
 async function resumeLastDevice() {
   const id = localStorage.getItem(DEVICE_KEY);
-  if (!id || !navigator.bluetooth || !navigator.bluetooth.getDevices) return;
+  if (!id || bluetoothProblem()) return;
+  if (!navigator.bluetooth.getDevices) {
+    setStatus('idle', 'Press Connect to reconnect the strap');
+    return;
+  }
   try {
     const devices = await navigator.bluetooth.getDevices();
     const d = devices.find((x) => x.id === id);
-    if (d) useDevice(d);
+    if (!d) {
+      setStatus('idle', 'Press Connect to reconnect the strap');
+      return;
+    }
+    useDevice(d);
+    // Connect as soon as the strap is heard, instead of waiting for the next retry.
+    if (d.watchAdvertisements) {
+      d.addEventListener('advertisementreceived', () => {
+        if (device === d && !userDisconnect && !d.gatt.connected) attach();
+      });
+      d.watchAdvertisements().catch(() => {});
+    }
   } catch { /* ignore */ }
 }
 
@@ -622,7 +697,8 @@ function loadRecording() {
 }
 
 let rec = loadRecording();
-let finishActivity = null;   // { segments, samples } shown in the finish dialog
+let finishActivity = null;   // { segments, samples, rsc } shown in the finish dialog
+let finishPaces = [];        // the recording's pace readings as the strap sent them
 
 function recordedMs(now = Date.now()) {
   return rec.segments.reduce((sum, g) => sum + ((g.end ?? now) - g.start), 0);
@@ -735,6 +811,7 @@ async function openFinishDialog() {
     const to = segs[segs.length - 1].end;
     const all = await SampleStore.range(rec.source, from, to);
     const paces = rec.source === 'samples' ? await SampleStore.range('rsc', from - MAX_GAP_MS, to) : [];
+    finishPaces = paces;
     finishActivity = { segments: segs, samples: all.filter((x) => x.bpm > 0), rsc: calibrateRsc(paces) };
   } catch (err) {
     el.finishError.textContent = `Could not read stored heart rate: ${err.message}`;
@@ -742,6 +819,9 @@ async function openFinishDialog() {
   }
   const sum = ActivityExport.summarize(finishActivity);
   showSummary(el.finishSummary, sum);
+  el.finishCal.hidden = !(sum.distanceM > 0);
+  el.treadmillKm.value = '';
+  el.finishCalDone.textContent = '';
   el.saveFit.disabled = el.saveTcx.disabled = sum.count === 0;
   if (sum.count === 0) el.finishError.textContent = 'No heart rate was recorded, so there is nothing to save.';
 }
@@ -789,6 +869,30 @@ el.finish.addEventListener('click', finishRecording);
 el.saveFit.addEventListener('click', () => saveRecording('fit'));
 el.saveTcx.addEventListener('click', () => saveRecording('tcx'));
 el.finishResume.addEventListener('click', resumeRecording);
+
+// Pace correction from the treadmill's distance for the whole recording.
+el.finishCalibrate.addEventListener('click', () => {
+  if (!finishActivity) return;
+  el.finishCalDone.textContent = '';
+  const km = Number(el.treadmillKm.value);
+  if (!(km >= 0.1 && km <= 100)) {
+    el.finishError.textContent = 'Enter the distance the treadmill shows, in km.';
+    return;
+  }
+  const raw = ActivityExport.summarize({ ...finishActivity, rsc: finishPaces }).distanceM;
+  const factor = (km * 1000) / raw;
+  if (!(raw > 0) || !(factor >= 0.5 && factor <= 1.5)) {
+    el.finishError.textContent = `The strap measured ${(raw / 1000).toFixed(2)} km, too far from ${km} km to correct. Check the distance.`;
+    return;
+  }
+  settings = { ...settings, paceFactor: Math.round(factor * 1000) / 1000 };
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  finishActivity = { ...finishActivity, rsc: calibrateRsc(finishPaces) };
+  showSummary(el.finishSummary, ActivityExport.summarize(finishActivity));
+  el.finishError.textContent = '';
+  el.finishCalDone.textContent = `Pace correction set to ${settings.paceFactor}. Files you save now use it.`;
+  render();
+});
 el.finishDone.addEventListener('click', () => el.finishDialog.close());
 // Closing the dialog (Close button or Esc) ends the finished recording.
 el.finishDialog.addEventListener('close', () => {
@@ -798,11 +902,14 @@ el.finishDialog.addEventListener('close', () => {
 // ---------- Demo mode ----------
 
 let demoTimer = null;
+const demoBeat = { acc: 0, noise: 0 };
 
 function clearDisplay() {
   recent = [];
   lastRsc = null;
   recentRsc = [];
+  recentRr = [];
+  hasRr = false;
   last = null;
   lastSeen = null;
   contactLost = false;
@@ -817,8 +924,21 @@ function startDemo() {
     const t = (Date.now() - t0) / 1000;
     const lo = settings.zones[0] - 10;
     const span = settings.maxHr - lo;
-    const bpm = lo + span * (0.5 + 0.45 * Math.sin(t / 15)) + Math.sin(t / 2) * 2 + (Math.random() - 0.5) * 2;
-    ingest({ t: Date.now(), bpm: Math.round(bpm), contact: true, dev: 'demo' });
+    const trend = lo + span * (0.5 + 0.45 * Math.sin(t / 45));
+    const bpm = trend + Math.sin(t / 2) * 2 + (Math.random() - 0.5) * 2;
+    // Beats for this second. Like a real heart, the variation is smoother
+    // (higher alpha1) at low effort and more random at high effort.
+    const rr = [];
+    const effort = Math.min(Math.max((trend - lo) / span, 0), 1);
+    const smooth = Math.min(Math.max(0.95 - effort * 1.1, 0), 0.9);
+    while (demoBeat.acc < 1000) {
+      demoBeat.noise = smooth * demoBeat.noise + (Math.random() - 0.5) * 30;
+      const x = Math.round(60000 / trend + demoBeat.noise);
+      rr.push(x);
+      demoBeat.acc += x;
+    }
+    demoBeat.acc -= 1000;
+    ingest({ t: Date.now(), bpm: Math.round(bpm), contact: true, dev: 'demo', rr });
     ingestRsc({ t: Date.now(), speed: 2.6 + Math.sin(t / 20) * 0.4, cadence: 82 + Math.round(Math.sin(t / 7) * 2) });
   }, 1000);
   clearDisplay();
