@@ -502,7 +502,7 @@ function setStatus(state, text) {
 }
 
 function bluetoothProblem() {
-  if (!window.isSecureContext) return 'Open this page from http://localhost (see README), not as a file.';
+  if (!window.isSecureContext) return 'Web Bluetooth is blocked here. Open index.html directly in Chrome (see README).';
   if (!navigator.bluetooth) return 'This browser has no Web Bluetooth. Use Chrome or Edge.';
   return null;
 }

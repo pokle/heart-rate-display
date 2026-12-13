@@ -14,15 +14,10 @@ What it does:
 
 ## Run it
 
-1. Start a local web server in this folder:
+1. Download or clone this repository.
+2. Open `index.html` in **Chrome** or **Edge**: drag it onto a browser window, or press Cmd+O (Ctrl+O on Windows) and choose it. The address starts with `file:///`. Safari and Firefox do not support Web Bluetooth.
 
-   ```bash
-   python3 -m http.server 8000
-   ```
-
-2. Open <http://localhost:8000> in **Chrome** or **Edge**. Safari and Firefox do not support Web Bluetooth.
-
-   You can also skip the server and open `index.html` directly in Chrome (`file:///…/heart-rate-display/index.html`). Choose one way and keep using it: see [Your data is kept in the browser](#your-data-is-kept-in-the-browser).
+   Bookmark the page and always open it from the same place. If you move the folder, the page can't see the data saved before.
 3. Put on the strap. Wet the electrodes first.
 4. Press **Connect** and choose the strap in Chrome's list.
 5. Press **Full screen** (or `F`).
@@ -41,7 +36,7 @@ Every reading from the strap is saved in the browser's storage (IndexedDB) as it
 
 - After a reload, the page reconnects to the strap by itself if Chrome allows it (see [Reconnecting automatically](#reconnecting-automatically)). If not, press **Connect**. Readings sent while the page was closed are not received, but your watch still has them.
 - Settings (max heart rate, zones, pace correction, graph length) are also kept in the browser and survive a reload.
-- Storage belongs to the address. The file (`file:///…/index.html`) and `http://localhost:8000` each have their own separate storage, and so does each port. Always open the page the same way, or it will not see earlier data.
+- Storage belongs to the page's address. Always open the same `index.html`, or the page will not see earlier data.
 - Clearing Chrome's browsing data (cookies and site data) deletes the stored readings.
 
 ## Recording an activity
@@ -141,7 +136,7 @@ If the check says "Not checked", press **Connect** and choose the strap again. T
 | D | Demo mode (simulated heart rate) |
 | R | Reset session stats |
 
-The page keeps the screen awake while it is connected. Add `?demo` to the address (for example `http://localhost:8000/?demo`) to see the display without a strap.
+The page keeps the screen awake while it is connected. Add `?demo` to the end of the address (`…/index.html?demo`), or press `D`, to see the display without a strap.
 
 ## Files
 
