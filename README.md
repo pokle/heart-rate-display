@@ -4,6 +4,8 @@ A full-screen heart rate and zone display for treadmill runs. It reads a Bluetoo
 
 ![The display in demo mode: heart rate 159 in zone 4, pace, cadence and HRV, zone bar, graph and time in each zone](docs/screenshot.png)
 
+There is also a native app for Mac, iPhone and iPad, in a separate repository: [heart-rate-display-apple](https://github.com/pokle/heart-rate-display-apple). It reconnects to the strap by itself and keeps recording with the screen locked.
+
 What it does:
 
 - Shows heart rate, zone, % of max, pace, cadence and heart rate variability (HRV) in large type you can read while running. The background colour follows your zone.
